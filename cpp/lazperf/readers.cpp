@@ -321,9 +321,20 @@ void basic_file::Private::parseChunkTable()
         return;
     }
 
+    // chunk_count is read directly from the file and is attacker-controlled.
+    // Validate it in 64-bit arithmetic before using it to size allocations: the
+    // `chunk_count + 1` below would otherwise be evaluated in 32-bit unsigned
+    // arithmetic, so a count of 0xFFFFFFFF wraps to 0, resizes the chunks vector
+    // to zero elements, and the writes that follow land out of bounds. Every
+    // chunk holds at least one point, except that a point-less file still writes
+    // a single empty chunk, so a valid chunk count never exceeds pointCount + 1.
+    uint64_t chunk_count = chunk_table_header.chunk_count;
+    if (chunk_count > pointCount() + 1)
+        throw error("Bad chunk table. Chunk count exceeds point count.");
+
     // Allocate enough room for the chunk table plus one because of the crazy way that
     // the chunk table is written. Once it is fixed up, we resize back to the correct size.
-    chunks.resize(chunk_table_header.chunk_count + 1);
+    chunks.resize(chunk_count + 1);
 
     // decode the index out
     InFileStream fstream(*f);
@@ -340,7 +351,7 @@ void basic_file::Private::parseChunkTable()
     uint32_t prev_offset = 0;
     uint64_t total_points = pointCount();
     chunks[0] = { 0, firstChunkOffset() };
-    for (size_t i = 0; i < chunk_table_header.chunk_count; i++)
+    for (size_t i = 0; i < chunk_count; i++)
     {
         uint32_t count;
 
@@ -354,7 +365,7 @@ void basic_file::Private::parseChunkTable()
             if (total_points < laz.chunk_size)
             {
                 count = (uint32_t) total_points;
-                assert(i == chunk_table_header.chunk_count - 1);
+                assert(i == chunk_count - 1);
             }
             else
             {
@@ -372,7 +383,7 @@ void basic_file::Private::parseChunkTable()
 
     // This discards the last offset, which we don't care about. The last count is
     // never filled in.
-    chunks.resize(chunk_table_header.chunk_count);
+    chunks.resize(chunk_count);
 }
 
 void basic_file::Private::validateHeader()

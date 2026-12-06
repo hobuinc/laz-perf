@@ -42,6 +42,8 @@
 #include <lazperf/vlr.hpp>
 
 #include <cstdio>
+#include <cstring>
+#include <sstream>
 #include "reader.hpp"
 #include <stdio.h>
 
@@ -290,6 +292,39 @@ void encode(const std::string& lasFilename, const std::string& lazFilename)
 TEST(io_tests, decodes_single_chunk_files_correctly)
 {
     compare(testFile("point10.las.laz"), testFile("point10.las"));
+}
+
+TEST(io_tests, rejects_overflowing_chunk_count)
+{
+    // GHSA-3vgq-j24r-ppc8 / CVE-TBD: a crafted LAZ whose chunk-table header
+    // declares chunk_count == 0xFFFFFFFF used to overflow `chunk_count + 1` in
+    // 32-bit arithmetic, resize the chunk vector to 0, and write out of bounds.
+    // Load a valid file, corrupt only the chunk_count field, and confirm the
+    // reader rejects it instead of crashing.
+    std::ifstream in(testFile("point10.las.laz"), std::ios::binary);
+    std::vector<char> buf((std::istreambuf_iterator<char>(in)),
+        std::istreambuf_iterator<char>());
+    ASSERT_GT(buf.size(), 104u);
+
+    // point_offset is a uint32 at byte 96 of the LAS header; the 8-byte chunk
+    // table offset sits at point_offset, and the chunk-table header
+    // (uint32 version, uint32 chunk_count) follows it.
+    uint32_t point_offset;
+    std::memcpy(&point_offset, buf.data() + 96, sizeof(point_offset));
+    int64_t chunkoffset;
+    std::memcpy(&chunkoffset, buf.data() + point_offset, sizeof(chunkoffset));
+    ASSERT_GT(chunkoffset, 0);
+    ASSERT_LT((size_t)chunkoffset + 8, buf.size());
+
+    uint32_t overflow = 0xFFFFFFFFu;
+    std::memcpy(buf.data() + chunkoffset + 4, &overflow, sizeof(overflow));
+
+    auto func = [&]() {
+        std::string s(buf.data(), buf.size());
+        std::istringstream iss(s, std::ios::binary);
+        reader::generic_file f(iss);
+    };
+    EXPECT_THROW(func(), error);
 }
 
 TEST(io_tests, extrabytes)

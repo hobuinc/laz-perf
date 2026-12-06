@@ -85,13 +85,14 @@ public:
 
         // maybe create the models
         if (mBits.empty()) {
+            // Encoding needs distributions, but never decoder lookup tables.
             for (uint32_t i = 0; i < contexts; i++)
-                mBits.push_back(arithmetic(corr_bits+1));
+                mBits.push_back(arithmetic(corr_bits+1, true));
 
             // mcorrector0 is already in init state
             for (uint32_t i = 1; i <= corr_bits; i++) {
                 uint32_t v = i <= bits_high ? 1 << i : 1 << bits_high;
-                mCorrector.push_back(arithmetic(v));
+                mCorrector.push_back(arithmetic(v, true));
             }
         }
     }
